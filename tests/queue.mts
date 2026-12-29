@@ -7,7 +7,7 @@ const Queue=new Function("DurableObject","handle",stripTypeScriptTypes(source)+"
   constructor(ctx,env){this.ctx=ctx;this.env=env;}
 },handle);
 const data=new Map([["secret","test"],["active",true]]);
-const storage={get:k=>data.get(k),put:x=>Object.entries(x).forEach(([k,v])=>data.set(k,v)),getAlarm:()=>1,
+const storage={get:k=>data.get(k),put:(x,y)=>typeof x==="string"?data.set(x,y):Object.entries(x).forEach(([k,v])=>data.set(k,v)),getAlarm:()=>1,
  list:()=>new Map([...data].filter(([k])=>k.startsWith("q:"))),delete:keys=>keys.forEach(k=>data.delete(k))};
 const bot=new Queue({storage,blockConcurrencyWhile:f=>f()},{TELEGRAM_OWNER_ID:"22"});
 const send=(id,msg,key="test")=>bot.fetch(new Request("https://example.invalid/hook",{method:"POST",headers:{"X-Telegram-Bot-Api-Secret-Token":key},body:JSON.stringify({update_id:id,message:{from:{id:22},chat:{type:"private",id:22},...msg}})}));
@@ -25,3 +25,29 @@ assert.equal(batch.page.items.length,2);
 assert.equal(batch.page.items[0].category,"primicias");
 assert.equal(batch.page.items[1].lyrics,"Texto de teste");
 assert.equal((await page(2)).page.items.length,0);
+
+assert.equal((await (await send(6,{text:"/start"})).json()).method,"sendMessage");
+const original=globalThis.fetch;
+try{
+ bot.env.TELEGRAM_BOT_TOKEN="123:fake";
+ const activate=async()=> (await bot.fetch(new Request("https://internal/catalog",{method:"POST",body:JSON.stringify({enable:true,liveOffset:0})}))).json();
+ let url="";
+ let writes=0;
+ let username="Outro";
+ globalThis.fetch=async(endpoint,options)=>{
+   const method=endpoint.split("/").pop();
+   if(method==="setWebhook"){writes++;url=JSON.parse(options.body).url;}
+   return Response.json({ok:true,result:method==="getMe"?{username}:method==="getWebhookInfo"?{url}:true});
+ };
+ assert.match((await activate()).error,/outro bot/);
+ username="BluanaMusicbot";
+ url="https://example.org/other";
+ assert.match((await activate()).error,/outro serviço/);
+ assert.equal(writes,0);
+ url="";
+ assert.equal((await activate()).live,true);
+ assert.equal(writes,1);
+ assert.equal(url,"https://bluana-catalogo.sidniavelino17.workers.dev/hook");
+ globalThis.fetch=async()=>new Response(null,{status:401});
+ assert.match((await activate()).error,/recusou/);
+}finally{globalThis.fetch=original;}

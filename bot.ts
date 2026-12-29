@@ -33,24 +33,37 @@ export class BotInbox extends DurableObject<Env>{
    });
   }
   const input=await req.json() as {enable?:boolean;liveOffset?:number};
-  if(input.enable && !await db.get("active")){
+  if(input.enable===true){
    const token=this.env.TELEGRAM_BOT_TOKEN.trim().replace(/^bot(?=\d+:)/i,"");
    const hook="https://bluana-catalogo.sidniavelino17.workers.dev/hook";
+   let stage="";
+   let status=0;
    const call=async(method:string,data:object)=>{
-     const res=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error",signal:AbortSignal.timeout(5000)});
+     stage=method;
+     status=0;
+     const res=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error",signal:AbortSignal.timeout(3000)});
+     status=res.status;
      if(!res.ok) throw Error();
      const body=await res.json() as {ok:boolean;result:any};
      if(!body.ok) throw Error();
      return body.result;
    };
    try{
+    const me=await call("getMe",{});
+    if(me?.username?.toLowerCase()!=="bluanamusicbot")return json({error:"O token configurado pertence a outro bot. Confira @BluanaMusicbot na Cloudflare."});
     const info=await call("getWebhookInfo",{});
     if(info.url && info.url!==hook) return json({error:"Este bot já está ligado a outro serviço. Use um bot exclusivo."});
     const value=secret||crypto.randomUUID();
     await db.put("secret",value);
-    await call("setWebhook",{url:hook,secret_token:value,max_connections:1,allowed_updates:["message"],drop_pending_updates:false});
+    const accepted=await call("setWebhook",{url:hook,secret_token:value,max_connections:1,allowed_updates:["message"],drop_pending_updates:false});
+    if(accepted!==true || (await call("getWebhookInfo",{}))?.url!==hook)
+      return json({error:"O Telegram não confirmou o endereço do BluAna. Toque em reativar."});
     await db.put("active",true);
-   }catch{return json({error:"Telegram não confirmou a ativação. Confira o token e tente novamente."});}
+   }catch{
+    if(status===401 || status===404)return json({error:"Telegram recusou o token. Confira TELEGRAM_BOT_TOKEN na Cloudflare."});
+    if(status===429)return json({error:"Telegram pediu uma pausa. Aguarde um minuto e tente novamente."});
+    return json({error:"Falha em "+stage+(status?" (HTTP "+status+")":" por conexão ou demora")+". Tente novamente."});
+   }
   }
   if(!await db.get("active"))return json({inactive:true});
   if(input.liveOffset===undefined)return json({error:"Atualize o BluAna para receber o catálogo interativo."});
