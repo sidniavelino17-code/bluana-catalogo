@@ -1,13 +1,17 @@
+export {BotInbox} from "./bot.ts";
 import {catalogPage,type Update} from "./catalog.ts";
 
 const reply=(value:unknown)=>Response.json(value,{headers:{"Cache-Control":"no-store"}});
 const fail=(error:string)=>reply({error});
 
-type Env = {BLUANA_OWNER_ID?:string; TELEGRAM_OWNER_ID?:string; TELEGRAM_BOT_TOKEN?:string};
+type Env = {INBOX:DurableObjectNamespace;BLUANA_OWNER_ID?:string; TELEGRAM_OWNER_ID?:string; TELEGRAM_BOT_TOKEN?:string};
 export default {
  async fetch(req:Request,env:Env){
   const path=new URL(req.url).pathname;
-  if(path==="/health" && req.method==="GET") return reply({service:"bluana-catalogo",version:1,authRevision:3,catalogRevision:4});
+  if(path==="/health" && req.method==="GET") return reply({service:"bluana-catalogo",version:1,authRevision:3,catalogRevision:5});
+  const box=()=>env.INBOX.get(env.INBOX.idFromName(env.BLUANA_OWNER_ID!.trim()+":"+env.TELEGRAM_OWNER_ID!.trim()));
+  if(path==="/hook" && req.method==="POST" && env.BLUANA_OWNER_ID && env.TELEGRAM_OWNER_ID && req.headers.has("X-Telegram-Bot-Api-Secret-Token"))
+    return box().fetch(req);
   if(path!=="/catalog") return new Response(null,{status:404});
   if(req.method!=="POST") return new Response(null,{status:405});
   const authorization=req.headers.get("Authorization");
@@ -34,6 +38,9 @@ export default {
   if(typeof offset!=="number" || !Number.isInteger(offset) || offset<0 || offset>2147483647) return fail("Posição de sincronização inválida.");
   if(!/^[1-9]\d*:[A-Za-z0-9_-]+$/.test(token))
     return fail("TELEGRAM_BOT_TOKEN está em formato inválido. Confira o segredo na Cloudflare sem incluir aspas, link ou espaços.");
+  const interactive=await box().fetch("https://internal/catalog",{method:"POST",body:JSON.stringify(input)});
+  const result=await interactive.json() as {inactive?:boolean};
+  if(!result.inactive)return reply(result);
   const params=new URLSearchParams({
     offset:String(offset),limit:"100",timeout:"0",allowed_updates:JSON.stringify(["message"])
   });

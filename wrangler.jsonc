@@ -4,5 +4,23 @@
   "compatibility_date": "2025-08-01",
   "workers_dev": true,
   "preview_urls": false,
-  "observability": {"enabled": false}
+  "observability": {
+    "enabled": false
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "INBOX",
+        "class_name": "BotInbox"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "BotInbox"
+      ]
+    }
+  ]
 }
