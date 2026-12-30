@@ -36,6 +36,7 @@ try{
  let writes=0;
  let username="Outro";
  globalThis.fetch=async(endpoint,options)=>{
+   assert.equal(options.redirect,"manual");
    const method=endpoint.split("/").pop();
    if(method==="setWebhook"){writes++;url=JSON.parse(options.body).url;}
    return Response.json({ok:true,result:method==="getMe"?{username}:method==="getWebhookInfo"?{url}:true});
@@ -49,6 +50,15 @@ try{
  assert.equal((await activate()).live,true);
  assert.equal(writes,1);
  assert.equal(url,"https://bluana-catalogo.sidniavelino17.workers.dev/hook");
+ for(const stage of ["getMe","getWebhookInfo","setWebhook"]){
+   globalThis.fetch=async(endpoint,options)=>{
+     assert.equal(options.redirect,"manual");
+     const method=endpoint.split("/").pop();
+     if(method===stage)return new Response(null,{status:302,headers:{Location:"https://example.invalid"}});
+     return Response.json({ok:true,result:method==="getMe"?{username}:{url}});
+   };
+   assert.match((await activate()).error,new RegExp("Redirecionamento bloqueado em "+stage));
+ }
  globalThis.fetch=async()=>new Response(null,{status:401});
  assert.match((await activate()).error,/recusou/);
 }finally{globalThis.fetch=original;}
