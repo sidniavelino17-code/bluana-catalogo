@@ -57,5 +57,5 @@ export function handle(u:Update,s:State,owner:string){
    s.writing=false;
    return {lyrics:text.slice(0,6000),title:s.last,text:"Letra vinculada a "+s.last,keys:menu};
  }
- return {text:"Encaminhe uma publicação de Canções IURD com origem visível ou envie o link individual.",keys:menu};
+ return {text:"No grupo ou canal, toque na mensagem, escolha Copiar link e envie aqui. Use o link da mensagem, não o convite do grupo.",keys:menu};
 }
