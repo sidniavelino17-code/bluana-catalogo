@@ -94,3 +94,16 @@ try{
 }finally{globalThis.fetch=original;}
 
 assert.match((await (await send(15,{text:"/fila"})).json()).text,/Nenhum áudio pendente/);
+
+const studio=async body=>(await bot.fetch(new Request("https://internal/catalog",{method:"POST",body:JSON.stringify(body)}))).json();
+const answer=async(id,text)=>(await (await send(id,{text})).json()).text;
+assert.match(await answer(16,"Meu painel"),/Exemplo/);
+assert.match((await (await send(17,{audio:file})).json()).text,/Já recebido/);
+await studio({action:"studio",library:{total:2,incomplete:1,silent:1,tracks:[{id:"one",title:"Teste",meetings:["prosperidade"],category:"inicio",parts:["P"]},{id:"two",title:"Sem",meetings:["prosperidade"],category:"clamor",parts:[]}]}});
+await answer(18,"Segunda");await answer(19,"Início");
+assert.match(await answer(20,"Montar roteiro"),/Sem áudio/);
+await answer(21,"Confirmar roteiro");
+assert.deepEqual(data.get("confirmed").ids,["one"]);
+await studio({action:"applied",id:"21",count:1});
+assert.equal(data.get("confirmed"),null);
+assert.match(await answer(22,"Conferir versões"),/Sem confirmação/);
