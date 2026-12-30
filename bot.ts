@@ -33,9 +33,15 @@ export class BotInbox extends DurableObject<Env>{
       if(!await db.getAlarm()) await db.setAlarm(Date.now()+86400000);
     }
     await db.put(changes);
+    let reply=result.text;
+    if(result.queue){
+      const waiting=await db.list({prefix:"a:",limit:101});
+      reply+="\n"+(waiting.size>100?"Mais de 100":waiting.size)+" arquivo(s) aguardando cadastro.\n"+(waiting.size?"Abra a Biblioteca para sincronizar.":"Nenhum áudio pendente.");
+    }
     const keyboard:string[][]=[];
-    result.keys.forEach((k,i)=>{if(i%2===0)keyboard.push([]);keyboard.at(-1)!.push(k);});
-    return json({method:"sendMessage",chat_id:this.env.TELEGRAM_OWNER_ID.trim(),text:result.text,reply_markup:{keyboard,resize_keyboard:true,is_persistent:true}});
+    const width=result.keys.includes("Domingo")||result.keys.includes("Mais etapas")?3:2;
+    result.keys.forEach((k,i)=>{if(i%width===0)keyboard.push([]);keyboard.at(-1)!.push(k);});
+    return json({method:"sendMessage",chat_id:this.env.TELEGRAM_OWNER_ID.trim(),text:reply,reply_markup:{keyboard,resize_keyboard:true,is_persistent:true}});
    });
   }
   const input=await req.json() as {enable?:boolean;liveOffset?:number;action?:string;id?:string};

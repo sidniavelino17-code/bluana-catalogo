@@ -79,6 +79,7 @@ await send(11,{audio:{...file,file_size:30000000}});
 await send(12,{audio:file,from:{id:99}});
 assert.equal((await (await job("peek")).json()).empty,true);
 await send(13,{audio:file});
+assert.match((await (await send(14,{text:"📂 Fila"})).json()).text,/1 arquivo/);
 const info=await (await job("peek")).json();
 assert.equal(info.part,"F");
 assert.equal(info.fileId,undefined);
@@ -91,3 +92,5 @@ try{
  await job("done",info.id);
  assert.equal((await page(2)).pendingAudio,false);
 }finally{globalThis.fetch=original;}
+
+assert.match((await (await send(15,{text:"/fila"})).json()).text,/Nenhum áudio pendente/);
