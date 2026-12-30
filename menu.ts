@@ -9,7 +9,7 @@ const choices=[
  "Início|Casais|Primícias|Busca","Início|Corinhos|Primícias|Entrega","Início|Primícias|Entrega",
  "Início|Milagre|Família|Primícias|Fogueira Santa|Busca|Pós-busca","Início|Agitação|Busca","Início|Primícias|Entrega|Busca"
 ];
-type State={day?:number;meeting?:string;category?:string;last?:string;writing?:boolean;direct?:boolean};
+type State={mode?:string;day?:number;meeting?:string;category?:string;last?:string;writing?:boolean;direct?:boolean};
 export type Card={link:string;title:string;meeting?:string;category?:string;lyrics?:string;part?:string;artist?:string};
 export function handle(u:Update,s:State,owner:string,now=Date.now()){
  const msg=u.message as (NonNullable<Update["message"]>&{audio?:{performer?:string;title?:string;file_name?:string}})|undefined;
@@ -22,12 +22,18 @@ export function handle(u:Update,s:State,owner:string,now=Date.now()){
  const order=choices[current]?.split("|")||[];
  const at=order.indexOf(stage||"");
  const next=at>=0?order[at+1]:undefined;
- const tools=["Preparar reunião de hoje","Meu painel","Montar roteiro","Conferir versões"];
+ const tools=["Pesquisar","Favoritos","Desfazer envio","Preparar reunião de hoje","Meu painel","Montar roteiro","Conferir versões"];
  const home=[...tools,"📅 Hoje","🎯 Escolher dia","📂 Fila","❔ Ajuda"];
  function actions(follow=next){
-   return [...(follow?["➡️ "+follow]:[]),"🔄 Trocar etapa","📅 Trocar dia","📂 Fila",...(s.last&&!s.direct?["📝 Enviar letra"]:[]),"Montar roteiro","Meu painel","✅ Finalizar","🏠 Menu"];
+   return [...(follow?["➡️ "+follow]:[]),"🔄 Trocar etapa","📅 Trocar dia","📂 Fila",...(s.last&&!s.direct?["📝 Enviar letra"]:[]),"Pesquisar","Favoritos","Desfazer envio","Montar roteiro","Meu painel","✅ Finalizar","🏠 Menu"];
  }
  const menu=current<0?[...home,...(s.last&&!s.direct?["📝 Enviar letra"]:[])]:actions();
+ const mode=s.mode;delete s.mode;
+ const commands=["Pesquisar","/buscar","Favoritos","/favoritos","Desfazer envio","/desfazer","Confirmar retirada","Favoritar","Remover favorito","Editar título","Editar reunião","Editar etapa","Salvar alteração","Mais resultados","Voltar à busca","Anterior"];
+ if(text&&(commands.includes(text)||/^Abrir [1-6]$/.test(text)||text.startsWith("/buscar ")||((mode==="search"||mode==="title"||mode==="meeting"||mode==="category")&&!text.startsWith("/")&&!["Menu","Finalizar"].includes(text)&&!text.includes("t.me/")))){
+   s.writing=false;delete s.day;
+   return {manage:{text,mode,days,meetings,stages,choices},text:"Minha biblioteca",keys:menu};
+ }
  const dayKeys=[...days,"🏠 Menu"];
  const stageKeys=(d:number)=>[...choices[d]!.split("|"),"Mais etapas","⬅️ Dias","🏠 Menu"];
  const today=(new Date(now-3*3600000).getUTCDay()+6)%7;
