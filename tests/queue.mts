@@ -9,7 +9,7 @@ const Queue=new Function("DurableObject","handle","parseToken",stripTypeScriptTy
 },handle,parseToken);
 const data=new Map([["secret","test"],["active",true]]);
 const storage={get:k=>data.get(k),put:(x,y)=>typeof x==="string"?data.set(x,y):Object.entries(x).forEach(([k,v])=>data.set(k,v)),getAlarm:()=>1,
- list:()=>new Map([...data].filter(([k])=>k.startsWith("q:"))),delete:keys=>keys.forEach(k=>data.delete(k))};
+ list:({prefix})=>new Map([...data].filter(([k])=>k.startsWith(prefix))),delete:keys=>keys.forEach(k=>data.delete(k))};
 const bot=new Queue({storage,blockConcurrencyWhile:f=>f()},{TELEGRAM_OWNER_ID:"22"});
 const send=(id,msg,key="test")=>bot.fetch(new Request("https://example.invalid/hook",{method:"POST",headers:{"X-Telegram-Bot-Api-Secret-Token":key},body:JSON.stringify({update_id:id,message:{from:{id:22},chat:{type:"private",id:22},...msg}})}));
 const page=async liveOffset=>(await bot.fetch(new Request("https://internal/catalog",{method:"POST",body:JSON.stringify({liveOffset})}))).json();
@@ -71,3 +71,23 @@ for(const input of ['', '123','@Bot','https://t.me/Bot','123:fake\n321:fake','12
  assert.equal(parsed.token,'');
  assert.ok(parsed.error && !parsed.error.includes('fake'));
 }
+
+const job=async(action,id)=>bot.fetch(new Request("https://internal/catalog",{method:"POST",body:JSON.stringify({action,id})}));
+const file={file_id:"private",file_unique_id:"sample",file_size:4,file_name:"Exemplo (F).mp3"};
+await send(10,{audio:file,forward_origin:{type:"user"}});
+await send(11,{audio:{...file,file_size:30000000}});
+await send(12,{audio:file,from:{id:99}});
+assert.equal((await (await job("peek")).json()).empty,true);
+await send(13,{audio:file});
+const info=await (await job("peek")).json();
+assert.equal(info.part,"F");
+assert.equal(info.fileId,undefined);
+assert.equal((await page(2)).pendingAudio,true);
+try{
+ globalThis.fetch=async url=>url.endsWith("/getFile")?Response.json({ok:true,result:{...file,file_path:"music/file_1.mp3"}}):new Response("test");
+ assert.equal(await (await job("audio",info.id)).text(),"test");
+ await job("done","999");
+ assert.equal((await page(2)).pendingAudio,true);
+ await job("done",info.id);
+ assert.equal((await page(2)).pendingAudio,false);
+}finally{globalThis.fetch=original;}

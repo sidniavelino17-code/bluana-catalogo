@@ -20,6 +20,11 @@ export class BotInbox extends DurableObject<Env>{
     const result=handle(u,state,this.env.TELEGRAM_OWNER_ID.trim());
     if(!result) return new Response("OK");
     const changes:Record<string,unknown>={state,lastId:u.update_id};
+    if(result.upload){
+      const id=String(u.update_id);
+      changes["a:"+id]={...result.upload,id,time:Date.now()};
+      if(!await db.getAlarm())await db.setAlarm(Date.now()+86400000);
+    }
     if(result.card || result.lyrics){
       const seq=(await db.get<number>("seq")||0)+1;
       const event=result.card||{title:result.title,lyrics:result.lyrics,link:""};
@@ -33,7 +38,27 @@ export class BotInbox extends DurableObject<Env>{
     return json({method:"sendMessage",chat_id:this.env.TELEGRAM_OWNER_ID.trim(),text:result.text,reply_markup:{keyboard,resize_keyboard:true,is_persistent:true}});
    });
   }
-  const input=await req.json() as {enable?:boolean;liveOffset?:number};
+  const input=await req.json() as {enable?:boolean;liveOffset?:number;action?:string;id?:string};
+  if(input.action){
+   const rows=await db.list<any>({prefix:"a:",limit:1});
+   const entry=rows.values().next().value;
+   if(!entry)return json({empty:true});
+   const {fileId,...info}=entry;
+   if(input.action==="peek")return json(info);
+   if(input.id!==entry.id)return json({error:"Fila alterada."});
+   if(input.action==="done"){await db.delete(["a:"+entry.id]);return json({done:true});}
+   if(input.action!=="audio")return json({error:"Ação inválida."});
+   const {token}=parseToken(this.env.TELEGRAM_BOT_TOKEN);
+   try{
+    const r=await fetch("https://api.telegram.org/bot"+token+"/getFile",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify({file_id:fileId}),signal:AbortSignal.timeout(6000)});
+    const meta=await r.json() as any;
+    const path=meta.result?.file_path;
+    if(!r.ok||!meta.ok||meta.result?.file_unique_id!==entry.unique||meta.result.file_size!==entry.size||!path||!/^(music|documents|audio)\/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(path))throw Error();
+    const audio=await fetch("https://api.telegram.org/file/bot"+token+"/"+path,{redirect:"manual",signal:AbortSignal.timeout(45000)});
+    if(!audio.ok||!audio.body)throw Error();
+    return new Response(audio.body,{headers:{"Content-Type":"application/octet-stream","Cache-Control":"no-store"}});
+   }catch{return json({error:"Arquivo indisponível."});}
+  }
   if(input.enable===true){
    const {token,error}=parseToken(this.env.TELEGRAM_BOT_TOKEN);
    if(!token)return json({error});
@@ -84,13 +109,15 @@ export class BotInbox extends DurableObject<Env>{
   if(remove.length)await db.delete(remove);
   const next=await db.list<{seq:number;event:Card}>({prefix:"q:",limit:50});
   const rows=[...next.values()].filter(x=>x.seq>offset);
-  return json({live:true,page:{items:rows.map(x=>x.event),offset:rows.at(-1)?.seq||offset},more:rows.length===50});
+  return json({live:true,pendingAudio:(await db.list({prefix:"a:",limit:1})).size>0,page:{items:rows.map(x=>x.event),offset:rows.at(-1)?.seq||offset},more:rows.length===50});
  }
  async alarm(){
   const db=this.ctx.storage;
-  const rows=await db.list<{time:number}>({prefix:"q:",limit:500});
+  for(const prefix of ["a:","q:"]){
+  const rows=await db.list<{time:number}>({prefix,limit:500});
   const expired=[...rows].filter(([,x])=>x.time<Date.now()-7*86400000).map(([k])=>k);
   if(expired.length)await db.delete(expired);
   if(rows.size)await db.setAlarm(Date.now()+(expired.length===500?60000:86400000));
+  }
  }
 }
