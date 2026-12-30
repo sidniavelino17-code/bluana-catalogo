@@ -124,6 +124,11 @@ export class BotInbox extends DurableObject<Env>{
       const waiting=await db.list({prefix:"a:",limit:101});
       reply+="\n"+(waiting.size>100?"Mais de 100":waiting.size)+" arquivo(s) aguardando cadastro.\n"+(waiting.size?"Abra a Biblioteca para sincronizar.":"Nenhum áudio pendente.");
     }
+    if(result.queue){
+      reply+=queued.slice(0,8).map((x,i)=>"\n"+(i+1)+". "+x.title+" · "+x.part+" · "+(x.started?"em cadastro ou aguardando nova tentativa":"aguardando")).join("");
+      if(recent.length)reply+="\n\nÚltimos cadastros"+recent.slice(0,4).map(x=>"\n✅ "+x.title+" · "+x.part).join("");
+      result.keys=["Desfazer envio","Meu painel","🏠 Menu"];
+    }
     const keyboard:string[][]=[];
     const width=result.keys.includes("Domingo")||result.keys.includes("Mais etapas")?3:2;
     result.keys.forEach((k,i)=>{if(i%width===0)keyboard.push([]);keyboard.at(-1)!.push(k);});

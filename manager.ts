@@ -68,5 +68,8 @@ export function manage(cmd:Command,ctx:{session:Session;favorites:string[];track
    s.draft=edit;
    return out(t.title+" → "+(edit.title||edit.meetings!.map(day).join(", ")+" · "+label(edit.category!)),["Salvar alteração",...back]);
  }
- return out(t.title+"\n"+(t.artist||"")+"\n"+t.meetings.map(day).join(", ")+" · "+label(t.category)+"\n"+(t.parts.join(" · ")||"Sem áudio")+(t.lyrics?" · Letra ✓":""),[f.includes(t.id)?"Remover favorito":"Favoritar","Editar título","Editar reunião","Editar etapa",...back]);
+ const related=tracks.filter(x=>clean(x.title)===clean(t.title));
+ const versions=[...new Set(related.flatMap(x=>x.parts))];
+ const summary=related.length>1?"\nMesmo título · "+related.length+" fichas · "+versions.join(" / "):"";
+ return out(t.title+"\n"+(t.artist||"")+"\n"+t.meetings.map(day).join(", ")+" · "+label(t.category)+"\n"+(t.parts.join(" · ")||"Sem áudio")+(t.lyrics?" · Letra ✓":"")+summary,[f.includes(t.id)?"Remover favorito":"Favoritar","Editar título","Editar reunião","Editar etapa",...back]);
 }

@@ -124,3 +124,15 @@ assert.equal(data.has("a:32"),false);
 await send(35,{audio:{...file,file_unique_id:"another"}});
 await job("peek");
 assert.match(await answer(36,"Desfazer envio"),/processamento/);
+
+assert.match(await answer(37,"/fila"),/em cadastro/);
+await studio({action:"studio",library:{key:"new",tracks:[{id:"one",title:"Novo",category:"inicio",meetings:["prosperidade","fju"],parts:["P"],version:"v2"}]}});
+await answer(38,"Favoritos");await answer(39,"Abrir 1");
+await answer(40,"Editar reunião");await answer(41,"Quarta");
+assert.match(await answer(42,"Busca"),/Quarta/);
+assert.equal(data.get("edit"),null);
+await answer(43,"Salvar alteração");
+assert.deepEqual(data.get("edit").meetings,["estudo-palavra","fju"]);
+assert.equal(data.get("edit").category,"busca");
+await studio({action:"edited",id:"43",count:0});
+assert.match(await answer(44,"Meu painel"),/Revise/);
