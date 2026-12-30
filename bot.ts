@@ -1,3 +1,4 @@
+import {parseToken} from "./token.ts";
 import {DurableObject} from "cloudflare:workers";
 import {handle,type Card} from "./menu.ts";
 import type {Update} from "./catalog.ts";
@@ -34,7 +35,8 @@ export class BotInbox extends DurableObject<Env>{
   }
   const input=await req.json() as {enable?:boolean;liveOffset?:number};
   if(input.enable===true){
-   const token=this.env.TELEGRAM_BOT_TOKEN.trim().replace(/^bot(?=\d+:)/i,"");
+   const {token,error}=parseToken(this.env.TELEGRAM_BOT_TOKEN);
+   if(!token)return json({error});
    const hook="https://bluana-catalogo.sidniavelino17.workers.dev/hook";
    let stage="";
    let status=0;

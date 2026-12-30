@@ -1,3 +1,4 @@
+import {parseToken} from "./token.ts";
 export {BotInbox} from "./bot.ts";
 import {catalogPage,type Update} from "./catalog.ts";
 
@@ -8,7 +9,7 @@ type Env = {INBOX:DurableObjectNamespace;BLUANA_OWNER_ID?:string; TELEGRAM_OWNER
 export default {
  async fetch(req:Request,env:Env){
   const path=new URL(req.url).pathname;
-  if(path==="/health" && req.method==="GET") return reply({service:"bluana-catalogo",version:1,authRevision:3,catalogRevision:5});
+  if(path==="/health" && req.method==="GET") return reply({service:"bluana-catalogo",version:1,authRevision:3,catalogRevision:6});
   const box=()=>env.INBOX.get(env.INBOX.idFromName(env.BLUANA_OWNER_ID!.trim()+":"+env.TELEGRAM_OWNER_ID!.trim()));
   if(path==="/hook" && req.method==="POST" && env.BLUANA_OWNER_ID && env.TELEGRAM_OWNER_ID && req.headers.has("X-Telegram-Bot-Api-Secret-Token"))
     return box().fetch(req);
@@ -30,14 +31,12 @@ export default {
     if(!user.id || user.id!==account) return fail("Conta diferente de BLUANA_OWNER_ID. Confira o ID em Configuração privada.");
   } catch {return fail("A Cloudflare não alcançou o servidor do BluAna para validar a sessão.");}
   const owner=env.TELEGRAM_OWNER_ID?.trim();
-  const token=env.TELEGRAM_BOT_TOKEN?.trim().replace(/^bot(?=\d+:)/i,"");
+  const {token,error}=parseToken(env.TELEGRAM_BOT_TOKEN);
   if(!owner || !/^[1-9]\d+$/.test(owner)) return fail("Revise TELEGRAM_OWNER_ID. Use apenas os números do seu ID pessoal.");
-  if(!token) return fail("TELEGRAM_BOT_TOKEN ausente nos segredos deste projeto.");
+  if(!token) return fail(error);
   const input=await req.json().catch(()=>null) as {offset?:number}|null;
   const offset=input?.offset;
   if(typeof offset!=="number" || !Number.isInteger(offset) || offset<0 || offset>2147483647) return fail("Posição de sincronização inválida.");
-  if(!/^[1-9]\d*:[A-Za-z0-9_-]+$/.test(token))
-    return fail("TELEGRAM_BOT_TOKEN está em formato inválido. Confira o segredo na Cloudflare sem incluir aspas, link ou espaços.");
   const interactive=await box().fetch("https://internal/catalog",{method:"POST",body:JSON.stringify(input)});
   const result=await interactive.json() as {inactive?:boolean};
   if(!result.inactive)return reply(result);
