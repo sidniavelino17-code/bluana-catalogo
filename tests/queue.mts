@@ -2,11 +2,12 @@ import {parseToken} from "../token.ts";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {stripTypeScriptTypes} from "node:module";
+import {manage} from "../manager.ts";
 import {handle} from "../menu.ts";
 const source=readFileSync("bot.ts","utf8").slice(readFileSync("bot.ts","utf8").indexOf("const json=")).replace("export class","class");
-const Queue=new Function("DurableObject","handle","parseToken",stripTypeScriptTypes(source)+"; return BotInbox;")(class {
+const Queue=new Function("DurableObject","handle","parseToken","manage",stripTypeScriptTypes(source)+"; return BotInbox;")(class {
   constructor(ctx,env){this.ctx=ctx;this.env=env;}
-},handle,parseToken);
+},handle,parseToken,manage);
 const data=new Map([["secret","test"],["active",true]]);
 const storage={get:k=>data.get(k),put:(x,y)=>typeof x==="string"?data.set(x,y):Object.entries(x).forEach(([k,v])=>data.set(k,v)),getAlarm:()=>1,
  list:({prefix})=>new Map([...data].filter(([k])=>k.startsWith(prefix))),delete:keys=>keys.forEach(k=>data.delete(k))};
@@ -107,3 +108,31 @@ assert.deepEqual(data.get("confirmed").ids,["one"]);
 await studio({action:"applied",id:"21",count:1});
 assert.equal(data.get("confirmed"),null);
 assert.match(await answer(22,"Conferir versões"),/Sem confirmação/);
+
+await studio({action:"studio",library:{key:"b",tracks:[{id:"one",title:"Canção",artist:"André",category:"inicio",meetings:["prosperidade"],parts:["P"],version:"t"}]}});
+await answer(23,"Pesquisar");assert.match(await answer(24,"andre"),/Canção/);
+await answer(25,"Abrir 1");await answer(26,"Favoritar");
+assert.match(await answer(27,"Favoritos"),/Canção/);
+await answer(28,"Abrir 1");await answer(29,"Editar título");await answer(30,"Novo");
+assert.ok(!data.get("edit"));await answer(31,"Salvar alteração");
+assert.equal(data.get("edit").title,"Novo");
+await studio({action:"edited",id:"31",count:1});
+assert.equal(data.get("edit"),null);
+await send(32,{audio:{...file,file_unique_id:"other"}});
+await answer(33,"Desfazer envio");await answer(34,"Confirmar retirada");
+assert.equal(data.has("a:32"),false);
+await send(35,{audio:{...file,file_unique_id:"another"}});
+await job("peek");
+assert.match(await answer(36,"Desfazer envio"),/processamento/);
+
+assert.match(await answer(37,"/fila"),/em cadastro/);
+await studio({action:"studio",library:{key:"new",tracks:[{id:"one",title:"Novo",category:"inicio",meetings:["prosperidade","fju"],parts:["P"],version:"v2"}]}});
+await answer(38,"Favoritos");await answer(39,"Abrir 1");
+await answer(40,"Editar reunião");await answer(41,"Quarta");
+assert.match(await answer(42,"Busca"),/Quarta/);
+assert.equal(data.get("edit"),null);
+await answer(43,"Salvar alteração");
+assert.deepEqual(data.get("edit").meetings,["estudo-palavra","fju"]);
+assert.equal(data.get("edit").category,"busca");
+await studio({action:"edited",id:"43",count:0});
+assert.match(await answer(44,"Meu painel"),/Revise/);

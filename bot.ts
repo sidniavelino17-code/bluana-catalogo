@@ -1,3 +1,4 @@
+import {manage} from "./manager.ts";
 import {parseToken} from "./token.ts";
 import {DurableObject} from "cloudflare:workers";
 import {handle,type Card} from "./menu.ts";
@@ -28,13 +29,25 @@ export class BotInbox extends DurableObject<Env>{
     const queued=[...waiting.values()];
     const pending=(waiting.size>100?"100+":waiting.size)+" arquivo(s) na fila";
     const titleKey=(title:string)=>title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
+    if(result.manage){
+      const session=await db.get<any>("session")||{};
+      const favorites=await db.get<string[]>("favorites")||[];
+      const last=await db.get<string>("lastSend");
+      const item=last?await db.get<any>(last):undefined;
+      const available=item&&!item.started&&(!item.seq||item.seq>(await db.get<number>("shown")||0));
+      const view=manage(result.manage,{session,favorites,tracks,pending:!!await db.get("edit"),receipt:await db.get<string>("editReceipt"),last:available?{key:last!,title:item.title||item.event?.title}:undefined});
+      reply=view.text;result.keys=view.keys;state.mode=view.mode;
+      changes.session=session;changes.favorites=favorites;
+      if(view.edit){changes.edit={...view.edit,request:String(u.update_id)};changes.editReceipt="Alteração pendente.";}
+      if(view.undo){await db.delete([view.undo]);changes.lastSend=null;delete state.last;}
+    }
     if(result.studio){
       const preview=await db.get<any>("preview");
       const confirmed=await db.get<any>("confirmed");
       const age=library?Math.floor((Date.now()-library.time)/60000):999;
       const refresh="Abra a Biblioteca do BluAna e sincronize para atualizar os dados.";
       if(result.studio==="panel"){
-        reply+="\n"+pending+" · "+recent.length+" confirmações recentes";
+        reply+="\n"+(await db.get("editReceipt")||"")+"\n"+pending+" · "+recent.length+" confirmações recentes";
         if(library)reply+="\n"+library.total+" cadastros · "+library.silent+" sem áudio\n"+library.incomplete+" sem uma das três faixas básicas\nAtualizado há "+age+" min"+(library.total>tracks.length?" · sugestões limitadas às últimas "+tracks.length:"");
         else reply+="\n"+refresh;
         if(recent.length)reply+="\n\n"+recent.slice(0,4).map(x=>"✓ "+x.title+" · "+x.part).join("\n");
@@ -50,9 +63,9 @@ export class BotInbox extends DurableObject<Env>{
           const all=[...files,...rows,...wait];
           const codes=new Set(files.map(x=>x.part));
           for(const row of rows)for(const code of row.parts||[])codes.add(code);
-          reply+="\n\n"+(all[0]?.title||name)+"\nConfirmadas · "+([...codes].join(", ")||"nenhuma");
+          reply+="\n\n"+(all[0]?.title||name)+"\n✅ Confirmadas · "+([...codes].join(", ")||"nenhuma");
           const missing=["P","PR","F","B","BR"].filter(k=>!codes.has(k));
-          if(missing.length)reply+="\nSem confirmação · "+missing.join(", ");
+          if(missing.length)reply+="\n❌ Sem confirmação · "+missing.join(", ");
           if(wait.length)reply+="\nNa fila · "+wait.map(x=>x.part).slice(0,8).join(", ");
           if(rows.some(x=>x.lyrics))reply+=" · Letra ✓";
         }
@@ -93,6 +106,7 @@ export class BotInbox extends DurableObject<Env>{
       if(tracks.some(r=>titleKey(r.title)===titleKey(x.title)&&r.meetings.includes(x.meeting)))reply+="\nTítulo já existe. A versão será conferida no cadastro.";
       reply+="\nFila · "+(waiting.size>=100?"100+":waiting.size+1);
       const id=String(u.update_id);
+      changes.lastSend="a:"+id;
       changes["a:"+id]={...result.upload,id,time:Date.now()};
       if(!await db.getAlarm())await db.setAlarm(Date.now()+86400000);
     }
@@ -101,6 +115,7 @@ export class BotInbox extends DurableObject<Env>{
       const seq=(await db.get<number>("seq")||0)+1;
       const event=result.card||{title:result.title,lyrics:result.lyrics,link:""};
       changes.seq=seq;
+      changes.lastSend="q:"+String(seq).padStart(12,"0");
       changes["q:"+String(seq).padStart(12,"0")]={seq,event,time:Date.now()};
       if(!await db.getAlarm()) await db.setAlarm(Date.now()+86400000);
     }
@@ -108,6 +123,11 @@ export class BotInbox extends DurableObject<Env>{
     if(result.queue){
       const waiting=await db.list({prefix:"a:",limit:101});
       reply+="\n"+(waiting.size>100?"Mais de 100":waiting.size)+" arquivo(s) aguardando cadastro.\n"+(waiting.size?"Abra a Biblioteca para sincronizar.":"Nenhum áudio pendente.");
+    }
+    if(result.queue){
+      reply+=queued.slice(0,8).map((x,i)=>"\n"+(i+1)+". "+x.title+" · "+x.part+" · "+(x.started?"em cadastro ou aguardando nova tentativa":"aguardando")).join("");
+      if(recent.length)reply+="\n\nÚltimos cadastros"+recent.slice(0,4).map(x=>"\n✅ "+x.title+" · "+x.part).join("");
+      result.keys=["Desfazer envio","Meu painel","🏠 Menu"];
     }
     const keyboard:string[][]=[];
     const width=result.keys.includes("Domingo")||result.keys.includes("Mais etapas")?3:2;
@@ -121,7 +141,16 @@ export class BotInbox extends DurableObject<Env>{
     if(!Array.isArray(library?.tracks)||JSON.stringify(library).length>90000||!library.tracks.every((x:any)=>typeof x?.title==="string"&&Array.isArray(x.meetings)&&Array.isArray(x.parts)))return json({error:"Dados inválidos."});
     const old=await db.get<any>("library");
     if(!old||old.key!==library.key||Date.now()-old.time>300000)await db.put("library",{...library,time:Date.now()});
-    return json({plan:await db.get("confirmed")||null});
+    return json({plan:await db.get("confirmed")||null,edit:await db.get("edit")||null});
+  }
+  if(input.action==="edited"){
+    const edit=await db.get<any>("edit");
+    if(edit&&input.id===edit.request){
+      const lib=await db.get<any>("library");
+      if(lib){lib.key="";if(input.count===1){const song=lib.tracks.find((t:any)=>t.id===edit.id);if(song){for(const k of ["title","category","meetings"])if(edit[k])song[k]=edit[k];song.version="";}}await db.put("library",lib);}
+      await db.put({edit:null,editReceipt:input.count===1?"Última alteração salva.":"A música mudou. Revise a ficha antes de editar novamente."});
+    }
+    return json({done:true});
   }
   if(input.action==="applied"){
     const plan=await db.get<any>("confirmed");
@@ -133,7 +162,7 @@ export class BotInbox extends DurableObject<Env>{
    const entry=rows.values().next().value;
    if(!entry)return json({empty:true});
    const {fileId,...info}=entry;
-   if(input.action==="peek")return json(info);
+   if(input.action==="peek"){await db.put("a:"+entry.id,{...entry,started:true});return json(info);}
    if(input.id!==entry.id)return json({error:"Fila alterada."});
    if(input.action==="done"){
      const recent=await db.get<any[]>("recent")||[];
@@ -210,6 +239,7 @@ export class BotInbox extends DurableObject<Env>{
   if(remove.length)await db.delete(remove);
   const next=await db.list<{seq:number;event:Card}>({prefix:"q:",limit:50});
   const rows=[...next.values()].filter(x=>x.seq>offset);
+  if(rows.length)await db.put("shown",Math.max(await db.get<number>("shown")||0,rows.at(-1)!.seq));
   return json({live:true,pendingAudio:(await db.list({prefix:"a:",limit:1})).size>0,page:{items:rows.map(x=>x.event),offset:rows.at(-1)?.seq||offset},more:rows.length===50});
  }
  async alarm(){
