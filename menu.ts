@@ -9,36 +9,64 @@ const choices=[
  "Início|Casais|Primícias|Busca","Início|Corinhos|Primícias|Entrega","Início|Primícias|Entrega",
  "Início|Milagre|Família|Primícias|Fogueira Santa|Busca|Pós-busca","Início|Agitação|Busca","Início|Primícias|Entrega|Busca"
 ];
-type State={day?:number;meeting?:string;category?:string;last?:string;writing?:boolean};
+type State={day?:number;meeting?:string;category?:string;last?:string;writing?:boolean;direct?:boolean};
 export type Card={link:string;title:string;meeting?:string;category?:string;lyrics?:string;part?:string;artist?:string};
-export function handle(u:Update,s:State,owner:string){
+export function handle(u:Update,s:State,owner:string,now=Date.now()){
  const msg=u.message as (NonNullable<Update["message"]>&{audio?:{performer?:string;title?:string;file_name?:string}})|undefined;
  if(!msg || msg.chat?.type!=="private" || String(msg.chat.id)!==owner || String(msg.from?.id)!==owner) return;
- const text=msg.text?.trim()||"";
- const menu=[...days,"Automático","Enviar letra","Finalizar"];
- const day=days.indexOf(text);
- if(day>=0){
-   s.day=day;s.writing=false;
-   return {text:"Escolha a etapa de "+text+". O destino vale para as próximas publicações.",keys:[...choices[day]!.split("|"),"Fundo","Oração","Adoração","Louvor","Guerra","Ceia","Apelo","Encerramento","Menu"]};
+ const raw=msg.text?.trim()||"";
+ const text=msg.forward_origin?"":raw.replace(/^(?:📅|🎯|📂|🔄|➡️|🏠|📝|❔|✅|⬅️) /u,"");
+ const current=meetings.indexOf(s.meeting||"");
+ const stage=Object.keys(stages).find(k=>stages[k]===s.category||"fju-"+stages[k]===s.category);
+ const destination=current<0?"Sem destino · arquivos em Especiais":days[current]+" · "+(stage||"Geral");
+ const order=choices[current]?.split("|")||[];
+ const at=order.indexOf(stage||"");
+ const next=at>=0?order[at+1]:undefined;
+ const home=["📅 Hoje","🎯 Escolher dia","📂 Fila","❔ Ajuda"];
+ function actions(follow=next){
+   return [...(follow?["➡️ "+follow]:[]),"🔄 Trocar etapa","📅 Trocar dia","📂 Fila",...(s.last&&!s.direct?["📝 Enviar letra"]:[]),"✅ Finalizar","🏠 Menu"];
  }
- if(text==="Automático" || text==="Finalizar"){
-   delete s.day;delete s.meeting;delete s.category;delete s.last;s.writing=false;
-   return {text:"Destino contínuo encerrado. Modo automático.",keys:menu};
+ const menu=current<0?[...home,...(s.last&&!s.direct?["📝 Enviar letra"]:[])]:actions();
+ const dayKeys=[...days,"🏠 Menu"];
+ const stageKeys=(d:number)=>[...choices[d]!.split("|"),"Mais etapas","⬅️ Dias","🏠 Menu"];
+ const today=(new Date(now-3*3600000).getUTCDay()+6)%7;
+ const day=text==="Hoje"||text==="/hoje"?today:days.indexOf(text);
+ if(day>=0||text==="Trocar etapa"&&current>=0){
+   const d=day>=0?day:current;
+   s.day=d;s.writing=false;
+   return {text:"📅 "+days[d]+" · Escolha a etapa antes de enviar.",keys:stageKeys(d)};
  }
- if(["/start","/menu","Menu"].includes(text)){
+ if(["Escolher dia","Trocar dia","Dias","/dias"].includes(text)){
    delete s.day;s.writing=false;
-   return {text:"Escolha o dia e a etapa. Envie seus arquivos de áudio diretamente (até 20 MB) para cadastrar na Biblioteca. Encaminhamentos e links vão para o catálogo. Use Enviar letra depois da faixa.",keys:menu};
+   return {text:"Qual reunião?",keys:dayKeys};
  }
- if(s.day!==undefined && Object.hasOwn(stages,text)){
-   const d=s.day;
+ if(text==="Mais etapas"&&s.day!==undefined){
+   return {text:days[s.day]+" · Outras etapas",keys:["Fundo","Oração","Adoração","Louvor","Guerra","Ceia","Apelo","Encerramento",days[s.day]!,"🏠 Menu"]};
+ }
+ if(text==="Automático"||text==="Finalizar"){
+   delete s.day;delete s.meeting;delete s.category;delete s.last;s.writing=false;
+   return {text:"✅ Destino encerrado. A fila foi preservada.",keys:home};
+ }
+ if(["/start","/menu","Menu","Fila","/fila","Ajuda","/ajuda"].includes(text)){
+   delete s.day;s.writing=false;
+   if(text==="Fila"||text==="/fila")return {queue:true,text:"📂 "+destination,keys:menu};
+   if(text==="Ajuda"||text==="/ajuda")return {text:"Escolha o dia e a etapa. Envie seus arquivos pelo clipe (até 20 MB cada). Links e encaminhamentos vão ao catálogo. Abra a Biblioteca para sincronizar. Finalizar limpa só o destino.",keys:menu};
+   return {text:"🎵 BluAna\n"+destination+"\n"+(current<0?"Toque em Hoje ou escolha a reunião.":"Envie arquivos ou links. O destino continua ativo."),keys:menu};
+ }
+ if((s.day!==undefined||current>=0&&!s.writing)&&Object.hasOwn(stages,text)){
+   const d=s.day??current;
    s.meeting=meetings[d];s.category=stages[text];
-   if(d===7 && ["inicio","busca"].includes(s.category!)) s.category="fju-"+s.category;
-   delete s.day;delete s.last;
-   return {text:days[d]+" · "+text+" até trocar o destino ou finalizar.",keys:menu};
+   if(d===7&&["inicio","busca"].includes(s.category!))s.category="fju-"+s.category;
+   delete s.day;delete s.last;s.writing=false;
+   const sequence=choices[d]!.split("|");
+   const index=sequence.indexOf(text);
+   const follow=index<0?"":sequence[index+1]||"";
+   return {text:"🎯 "+days[d]+" · "+text+"\nEnvie os arquivos ou links dessa etapa.",keys:actions(follow)};
  }
- if(text==="Enviar letra" || text==="/letra"){
-   s.writing=!!s.last;
-   return {text:s.last?"Cole a letra de "+s.last+" em uma mensagem. Use Menu para cancelar.":"Encaminhe primeiro a publicação da música.",keys:["Menu"]};
+ if(s.day!==undefined)return {text:"Escolha a etapa de "+days[s.day]+" e reenvie a mensagem. Nada foi salvo.",keys:stageKeys(s.day)};
+ if(text==="Enviar letra"||text==="/letra"){
+   s.writing=!!s.last&&!s.direct;
+   return s.writing?{text:"Cole a letra de "+s.last+" em uma mensagem.",keys:["🏠 Menu"]}:{text:s.direct?"Para arquivos, inclua a letra na legenda ou edite a música no BluAna.":"Envie primeiro uma publicação ao catálogo.",keys:menu};
  }
  const direct=msg as typeof msg & {via_bot?:unknown;document?:Upload;audio?:Upload};
  type Upload={file_id:string;file_unique_id:string;file_size?:number;file_name?:string;mime_type?:string;title?:string;performer?:string};
@@ -53,9 +81,9 @@ export function handle(u:Update,s:State,owner:string){
    const lines=caption.split("\n");
    if(normalize(identify(lines[0]||"").title)===parsed.id)lines.shift();
    if(file.performer&&normalize(lines[0]||"")===normalize(file.performer))lines.shift();
-   s.last=title;s.writing=false;
+   s.last=title;s.direct=true;s.writing=false;
    const upload={title,artist:file.performer?.slice(0,100)||"",lyrics:lines.length>1?lines.join("\n").slice(0,6000):"",part:parsed.part||"V",meeting:s.meeting||"especiais",category:s.category||"",ext,size:file.file_size,fileId:file.file_id,unique:file.file_unique_id};
-   return {upload,text:title+" · Na fila para cadastro"+(s.meeting?"":" em Reuniões especiais")+". Abra a Biblioteca do BluAna para concluir.",keys:menu};
+   return {upload,text:"🎧 "+title+" · "+(parsed.part?parts[parsed.part]:"Áudio")+"\nNa fila · "+destination,keys:menu.filter(k=>!k.includes("Enviar letra"))};
  }
  const item=catalogPage([u],owner).items[0];
  if(item){
@@ -65,10 +93,10 @@ export function handle(u:Update,s:State,owner:string){
    if(normalize(identify(lines[0]||"").title)===parsed.id) lines.shift();
    if(msg.audio?.performer && normalize(lines[0]||"")===normalize(msg.audio.performer)) lines.shift();
    const lyrics=lines.join("\n").trim();
-   s.last=parsed.title.slice(0,180);s.writing=false;
+   s.direct=false;s.last=parsed.title.slice(0,180);s.writing=false;
    const card:Card={link:item.link,title:s.last,artist:msg.audio?.performer?.slice(0,100),part:parsed.part,meeting:s.meeting,category:s.category};
    if(lyrics.includes("\n")) card.lyrics=lyrics.slice(0,6000);
-   return {card,text:s.last+" · "+(parsed.part?parts[parsed.part]:"Conferir versão"),keys:menu};
+   return {card,text:"🔗 "+s.last+" · "+(parsed.part?parts[parsed.part]:"Publicação")+"\nCatálogo · "+(current<0?"Automático":destination),keys:[...new Set([...menu,"📝 Enviar letra"])]};
  }
  if(s.writing && s.last && text && !msg.forward_origin && !text.startsWith("/") && !text.includes("t.me/")){
    s.writing=false;
