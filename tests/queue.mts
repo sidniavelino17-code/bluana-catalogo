@@ -1,11 +1,12 @@
+import {parseToken} from "../token.ts";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {stripTypeScriptTypes} from "node:module";
 import {handle} from "../menu.ts";
 const source=readFileSync("bot.ts","utf8").slice(readFileSync("bot.ts","utf8").indexOf("const json=")).replace("export class","class");
-const Queue=new Function("DurableObject","handle",stripTypeScriptTypes(source)+"; return BotInbox;")(class {
+const Queue=new Function("DurableObject","handle","parseToken",stripTypeScriptTypes(source)+"; return BotInbox;")(class {
   constructor(ctx,env){this.ctx=ctx;this.env=env;}
-},handle);
+},handle,parseToken);
 const data=new Map([["secret","test"],["active",true]]);
 const storage={get:k=>data.get(k),put:(x,y)=>typeof x==="string"?data.set(x,y):Object.entries(x).forEach(([k,v])=>data.set(k,v)),getAlarm:()=>1,
  list:()=>new Map([...data].filter(([k])=>k.startsWith("q:"))),delete:keys=>keys.forEach(k=>data.delete(k))};
@@ -29,7 +30,7 @@ assert.equal((await page(2)).page.items.length,0);
 assert.equal((await (await send(6,{text:"/start"})).json()).method,"sendMessage");
 const original=globalThis.fetch;
 try{
- bot.env.TELEGRAM_BOT_TOKEN="123:fake";
+ bot.env.TELEGRAM_BOT_TOKEN="“123:fake”";
  const activate=async()=> (await bot.fetch(new Request("https://internal/catalog",{method:"POST",body:JSON.stringify({enable:true,liveOffset:0})}))).json();
  let url="";
  let writes=0;
@@ -51,3 +52,12 @@ try{
  globalThis.fetch=async()=>new Response(null,{status:401});
  assert.match((await activate()).error,/recusou/);
 }finally{globalThis.fetch=original;}
+
+for(const input of ['123:A_b-c','“123:A_b-c”','TELEGRAM_BOT_TOKEN="123:A_b-c"','bot123： A_b-c','123:A_\u200bb-c','https://api.telegram.org/bot123:A_b-c/getMe']){
+ assert.equal(parseToken(input).token,'123:A_b-c');
+}
+for(const input of ['', '123','@Bot','https://t.me/Bot','123:fake\n321:fake','123:fake/other','123:fake?x','123:fake text']){
+ const parsed=parseToken(input);
+ assert.equal(parsed.token,'');
+ assert.ok(parsed.error && !parsed.error.includes('fake'));
+}
