@@ -34,10 +34,11 @@ export default {
   const {token,error}=parseToken(env.TELEGRAM_BOT_TOKEN);
   if(!owner || !/^[1-9]\d+$/.test(owner)) return fail("Revise TELEGRAM_OWNER_ID. Use apenas os números do seu ID pessoal.");
   if(!token) return fail(error);
-  const input=await req.json().catch(()=>null) as {offset?:number}|null;
+  const input=await req.json().catch(()=>null) as {offset?:number;action?:string}|null;
   const offset=input?.offset;
   if(typeof offset!=="number" || !Number.isInteger(offset) || offset<0 || offset>2147483647) return fail("Posição de sincronização inválida.");
   const interactive=await box().fetch("https://internal/catalog",{method:"POST",body:JSON.stringify(input)});
+  if(input?.action)return interactive;
   const result=await interactive.json() as {inactive?:boolean};
   if(!result.inactive)return reply(result);
   const params=new URLSearchParams({

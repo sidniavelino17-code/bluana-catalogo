@@ -27,7 +27,7 @@ export function handle(u:Update,s:State,owner:string){
  }
  if(["/start","/menu","Menu"].includes(text)){
    delete s.day;s.writing=false;
-   return {text:"Escolha o dia e a etapa. Encaminhe publicações com a origem visível. Use Enviar letra depois da faixa.",keys:menu};
+   return {text:"Escolha o dia e a etapa. Envie seus arquivos de áudio diretamente (até 20 MB) para cadastrar na Biblioteca. Encaminhamentos e links vão para o catálogo. Use Enviar letra depois da faixa.",keys:menu};
  }
  if(s.day!==undefined && Object.hasOwn(stages,text)){
    const d=s.day;
@@ -39,6 +39,23 @@ export function handle(u:Update,s:State,owner:string){
  if(text==="Enviar letra" || text==="/letra"){
    s.writing=!!s.last;
    return {text:s.last?"Cole a letra de "+s.last+" em uma mensagem. Use Menu para cancelar.":"Encaminhe primeiro a publicação da música.",keys:["Menu"]};
+ }
+ const direct=msg as typeof msg & {via_bot?:unknown;document?:Upload;audio?:Upload};
+ type Upload={file_id:string;file_unique_id:string;file_size?:number;file_name?:string;mime_type?:string;title?:string;performer?:string};
+ const file=direct.audio||direct.document;
+ if(file && !msg.forward_origin && !direct.via_bot && !text){
+   const ext=file.file_name?.split(".").pop()?.toLowerCase()||({ "audio/mpeg":"mp3","audio/mp4":"m4a" } as Record<string,string>)[file.mime_type||""];
+   if(!file.file_id||!file.file_unique_id||!ext||!["mp3","m4a","wav","ogg","aac","opus","flac","webm"].includes(ext)||!file.file_size||file.file_size>20*1024*1024)
+     return {text:"Envie um arquivo de áudio de até 20 MB, como MP3 ou M4A.",keys:menu};
+   const caption=msg.caption?.trim()||"";
+   const parsed=identify(file.title||file.file_name||"Áudio",caption);
+   const title=parsed.title.slice(0,180)||"Áudio";
+   const lines=caption.split("\n");
+   if(normalize(identify(lines[0]||"").title)===parsed.id)lines.shift();
+   if(file.performer&&normalize(lines[0]||"")===normalize(file.performer))lines.shift();
+   s.last=title;s.writing=false;
+   const upload={title,artist:file.performer?.slice(0,100)||"",lyrics:lines.length>1?lines.join("\n").slice(0,6000):"",part:parsed.part||"V",meeting:s.meeting||"especiais",category:s.category||"",ext,size:file.file_size,fileId:file.file_id,unique:file.file_unique_id};
+   return {upload,text:title+" · Na fila para cadastro"+(s.meeting?"":" em Reuniões especiais")+". Abra a Biblioteca do BluAna para concluir.",keys:menu};
  }
  const item=catalogPage([u],owner).items[0];
  if(item){
