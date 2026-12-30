@@ -9,7 +9,7 @@ type Env = {INBOX:DurableObjectNamespace;BLUANA_OWNER_ID?:string; TELEGRAM_OWNER
 export default {
  async fetch(req:Request,env:Env){
   const path=new URL(req.url).pathname;
-  if(path==="/health" && req.method==="GET") return reply({service:"bluana-catalogo",version:1,authRevision:3,catalogRevision:6});
+  if(path==="/health" && req.method==="GET") return reply({service:"bluana-catalogo",version:1,authRevision:3,catalogRevision:7});
   const box=()=>env.INBOX.get(env.INBOX.idFromName(env.BLUANA_OWNER_ID!.trim()+":"+env.TELEGRAM_OWNER_ID!.trim()));
   if(path==="/hook" && req.method==="POST" && env.BLUANA_OWNER_ID && env.TELEGRAM_OWNER_ID && req.headers.has("X-Telegram-Bot-Api-Secret-Token"))
     return box().fetch(req);

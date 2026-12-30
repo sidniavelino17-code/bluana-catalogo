@@ -43,7 +43,13 @@ export class BotInbox extends DurableObject<Env>{
    const call=async(method:string,data:object)=>{
      stage=method;
      status=0;
-     const res=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"error",signal:AbortSignal.timeout(3000)});
+     const signal=AbortSignal.timeout(3000);
+     let res:Response;
+     try{res=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),redirect:"manual",signal});
+     }catch{
+       status=signal.aborted?-1:0;
+       throw Error();
+     }
      status=res.status;
      if(!res.ok) throw Error();
      const body=await res.json() as {ok:boolean;result:any};
@@ -62,9 +68,11 @@ export class BotInbox extends DurableObject<Env>{
       return json({error:"O Telegram não confirmou o endereço do BluAna. Toque em reativar."});
     await db.put("active",true);
    }catch{
+    if(status===-1)return json({error:"O Telegram demorou mais de 3 segundos em "+stage+". Tente novamente."});
+    if(status>=300 && status<400)return json({error:"Redirecionamento bloqueado em "+stage+"."});
     if(status===401 || status===404)return json({error:"Telegram recusou o token. Confira TELEGRAM_BOT_TOKEN na Cloudflare."});
     if(status===429)return json({error:"Telegram pediu uma pausa. Aguarde um minuto e tente novamente."});
-    return json({error:"Falha em "+stage+(status?" (HTTP "+status+")":" por conexão ou demora")+". Tente novamente."});
+    return json({error:"Falha em "+stage+(status?" (HTTP "+status+")":" por falha de conexão")+". Tente novamente."});
    }
   }
   if(!await db.get("active"))return json({inactive:true});
