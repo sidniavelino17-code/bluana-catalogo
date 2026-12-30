@@ -20,10 +20,82 @@ export class BotInbox extends DurableObject<Env>{
     const result=handle(u,state,this.env.TELEGRAM_OWNER_ID.trim());
     if(!result) return new Response("OK");
     const changes:Record<string,unknown>={state,lastId:u.update_id};
+    let reply=result.text;
+    const recent=await db.get<any[]>("recent")||[];
+    const library=await db.get<any>("library");
+    const tracks:any[]=library?.tracks||[];
+    const waiting=await db.list<any>({prefix:"a:",limit:101});
+    const queued=[...waiting.values()];
+    const pending=(waiting.size>100?"100+":waiting.size)+" arquivo(s) na fila";
+    const titleKey=(title:string)=>title.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
+    if(result.studio){
+      const preview=await db.get<any>("preview");
+      const confirmed=await db.get<any>("confirmed");
+      const age=library?Math.floor((Date.now()-library.time)/60000):999;
+      const refresh="Abra a Biblioteca do BluAna e sincronize para atualizar os dados.";
+      if(result.studio==="panel"){
+        reply+="\n"+pending+" · "+recent.length+" confirmações recentes";
+        if(library)reply+="\n"+library.total+" cadastros · "+library.silent+" sem áudio\n"+library.incomplete+" sem uma das três faixas básicas\nAtualizado há "+age+" min"+(library.total>tracks.length?" · sugestões limitadas às últimas "+tracks.length:"");
+        else reply+="\n"+refresh;
+        if(recent.length)reply+="\n\n"+recent.slice(0,4).map(x=>"✓ "+x.title+" · "+x.part).join("\n");
+        if(confirmed)reply+="\nRoteiro aguardando sincronização.";
+        else if(await db.get("receipt"))reply+="\n"+await db.get("receipt");
+      }else if(result.studio==="versions"){
+        const names=[...new Set([state.last,...queued.map(x=>x.title),...recent.map(x=>x.title),...tracks.map(x=>x.title)].filter(Boolean).map(titleKey))].slice(0,6);
+        if(!names.length)reply+="\n"+refresh;
+        for(const name of names){
+          const rows=tracks.filter(x=>titleKey(x.title)===name);
+          const files=recent.filter(x=>titleKey(x.title)===name);
+          const wait=queued.filter(x=>titleKey(x.title)===name);
+          const all=[...files,...rows,...wait];
+          const codes=new Set(files.map(x=>x.part));
+          for(const row of rows)for(const code of row.parts||[])codes.add(code);
+          reply+="\n\n"+(all[0]?.title||name)+"\nConfirmadas · "+([...codes].join(", ")||"nenhuma");
+          const missing=["P","PR","F","B","BR"].filter(k=>!codes.has(k));
+          if(missing.length)reply+="\nSem confirmação · "+missing.join(", ");
+          if(wait.length)reply+="\nNa fila · "+wait.map(x=>x.part).slice(0,8).join(", ");
+          if(rows.some(x=>x.lyrics))reply+=" · Letra ✓";
+        }
+      }else if(result.studio==="cancel"){
+        changes.preview=null;reply=confirmed?"Já confirmado. Abra a Biblioteca para sincronizar.":"Prévia descartada.";
+      }else if(confirmed)reply="Há um roteiro confirmado. Abra a Biblioteca para concluir.";
+      else if(!library||age>60)reply=refresh;
+      else if(result.studio==="confirm"){
+        if(!preview?.ids?.length||Date.now()-preview.time>1800000)reply="Gere uma nova prévia do roteiro.";
+        else{
+          changes.confirmed={meeting:preview.plan.meeting,ids:preview.ids,id:String(u.update_id)};
+          changes.preview=null;reply="✅ Roteiro confirmado. Abra a Biblioteca para acrescentar as faixas sem apagar o roteiro atual.";
+        }
+      }else{
+        const plan=result.plan||preview?.plan;
+        if(!plan)reply="Escolha Preparar reunião de hoje.";
+        else{
+          const turn=result.plan?0:(preview.turn||0)+1;
+          const ids:string[]=[];
+          reply="📋 "+plan.day+" · sugestão";
+          for(const step of plan.steps){
+            const candidates=tracks.filter(x=>x.meetings.includes(plan.meeting)&&x.category===step.key);
+            const ready=candidates.filter(x=>x.parts.length&&!ids.includes(x.id));
+            const pick=ready[turn%ready.length];
+            if(pick)ids.push(pick.id);
+            reply+="\n"+step.label+" · "+(pick?pick.title:candidates.length?"⚠ Sem áudio":"— Sem música");
+          }
+          changes.preview={plan,turn,ids,time:Date.now()};
+          result.keys=ids.length?["Confirmar roteiro","Outra sugestão","Cancelar roteiro","🏠 Menu"]:["🎯 Escolher dia","🏠 Menu"];
+        }
+      }
+    }
     if(result.upload){
+      const x=result.upload;
+      if([...queued,...recent].some(r=>r.unique===x.unique&&r.meeting===x.meeting&&r.part===x.part)){
+        reply="Já recebido · "+x.title+" ("+x.part+"). "+pending;
+      }else{
+      if(tracks.some(r=>titleKey(r.title)===titleKey(x.title)&&r.meetings.includes(x.meeting)))reply+="\nTítulo já existe. A versão será conferida no cadastro.";
+      reply+="\nFila · "+(waiting.size>=100?"100+":waiting.size+1);
       const id=String(u.update_id);
       changes["a:"+id]={...result.upload,id,time:Date.now()};
       if(!await db.getAlarm())await db.setAlarm(Date.now()+86400000);
+    }
     }
     if(result.card || result.lyrics){
       const seq=(await db.get<number>("seq")||0)+1;
@@ -33,7 +105,6 @@ export class BotInbox extends DurableObject<Env>{
       if(!await db.getAlarm()) await db.setAlarm(Date.now()+86400000);
     }
     await db.put(changes);
-    let reply=result.text;
     if(result.queue){
       const waiting=await db.list({prefix:"a:",limit:101});
       reply+="\n"+(waiting.size>100?"Mais de 100":waiting.size)+" arquivo(s) aguardando cadastro.\n"+(waiting.size?"Abra a Biblioteca para sincronizar.":"Nenhum áudio pendente.");
@@ -41,10 +112,22 @@ export class BotInbox extends DurableObject<Env>{
     const keyboard:string[][]=[];
     const width=result.keys.includes("Domingo")||result.keys.includes("Mais etapas")?3:2;
     result.keys.forEach((k,i)=>{if(i%width===0)keyboard.push([]);keyboard.at(-1)!.push(k);});
-    return json({method:"sendMessage",chat_id:this.env.TELEGRAM_OWNER_ID.trim(),text:reply,reply_markup:{keyboard,resize_keyboard:true,is_persistent:true}});
+    return json({method:"sendMessage",chat_id:this.env.TELEGRAM_OWNER_ID.trim(),text:reply.slice(0,3900),reply_markup:{keyboard,resize_keyboard:true,is_persistent:true}});
    });
   }
-  const input=await req.json() as {enable?:boolean;liveOffset?:number;action?:string;id?:string};
+  const input=await req.json() as {enable?:boolean;liveOffset?:number;action?:string;id?:string;library?:any;count?:number};
+  if(input.action==="studio"){
+    const library=input.library;
+    if(!Array.isArray(library?.tracks)||JSON.stringify(library).length>90000||!library.tracks.every((x:any)=>typeof x?.title==="string"&&Array.isArray(x.meetings)&&Array.isArray(x.parts)))return json({error:"Dados inválidos."});
+    const old=await db.get<any>("library");
+    if(!old||old.key!==library.key||Date.now()-old.time>300000)await db.put("library",{...library,time:Date.now()});
+    return json({plan:await db.get("confirmed")||null});
+  }
+  if(input.action==="applied"){
+    const plan=await db.get<any>("confirmed");
+    if(plan&&input.id===plan.id)await db.put({confirmed:null,receipt:"Roteiro sincronizado · "+Number(input.count||0)+" novas faixas."});
+    return json({done:true});
+  }
   if(input.action){
    const rows=await db.list<any>({prefix:"a:",limit:1});
    const entry=rows.values().next().value;
@@ -52,7 +135,19 @@ export class BotInbox extends DurableObject<Env>{
    const {fileId,...info}=entry;
    if(input.action==="peek")return json(info);
    if(input.id!==entry.id)return json({error:"Fila alterada."});
-   if(input.action==="done"){await db.delete(["a:"+entry.id]);return json({done:true});}
+   if(input.action==="done"){
+     const recent=await db.get<any[]>("recent")||[];
+     const {unique,title,meeting,part}=entry;
+     await db.put("recent",[{unique,title,meeting,part},...recent.filter(r=>r.unique!==unique||r.meeting!==meeting)].slice(0,80));
+     await db.delete(["a:"+entry.id]);
+     const remaining=await db.list({prefix:"a:",limit:1});
+     const {token}=parseToken(this.env.TELEGRAM_BOT_TOKEN);
+     if(!remaining.size&&token&&this.ctx.waitUntil){
+       const notice="✅ Cadastro confirmado · "+title+" ("+part+")\nFila concluída. Consulte Meu painel.";
+       this.ctx.waitUntil(fetch("https://api.telegram.org/bot"+token+"/sendMessage",{method:"POST",redirect:"manual",signal:AbortSignal.timeout(5000),headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:this.env.TELEGRAM_OWNER_ID.trim(),text:notice})}).catch(()=>{}));
+     }
+     return json({done:true});
+   }
    if(input.action!=="audio")return json({error:"Ação inválida."});
    const {token}=parseToken(this.env.TELEGRAM_BOT_TOKEN);
    try{
