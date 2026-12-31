@@ -88,6 +88,21 @@ assert.equal((await page(2)).pendingAudio,true);
 try{
  globalThis.fetch=async url=>url.endsWith("/getFile")?Response.json({ok:true,result:{...file,file_path:"music/file_1.mp3"}}):new Response("test");
  assert.equal(await (await job("audio",info.id)).text(),"test");
+ let calls=0;
+ globalThis.fetch=async url=>{
+  calls++;
+  if(calls===1)return new Response(null,{status:503});
+  return url.endsWith("/getFile")?Response.json({ok:true,result:{file_unique_id:file.file_unique_id,file_path:"documents/test/file.1.mp3"}}):new Response("test");
+ };
+ assert.equal(await (await job("audio",info.id)).text(),"test");
+ assert.equal(calls,3);
+ for(const invalid of [{file_unique_id:"wrong"},{file_size:99},{file_path:"music/../bad"}]){
+  globalThis.fetch=async()=>Response.json({ok:true,result:{...file,file_path:"music/file_1.mp3",...invalid}});
+  assert.equal((await (await job("audio",info.id)).json()).code,"metadata");
+ }
+ globalThis.fetch=async()=>new Response(null,{status:429});
+ assert.equal((await (await job("audio",info.id)).json()).code,"retry");
+ assert.equal((await (await job("peek")).json()).id,info.id);
  await job("done","999");
  assert.equal((await page(2)).pendingAudio,true);
  await job("done",info.id);

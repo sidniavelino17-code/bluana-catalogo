@@ -163,7 +163,7 @@ export class BotInbox extends DurableObject<Env>{
    if(!entry)return json({empty:true});
    const {fileId,...info}=entry;
    if(input.action==="peek"){await db.put("a:"+entry.id,{...entry,started:true});return json(info);}
-   if(input.id!==entry.id)return json({error:"Fila alterada."});
+   if(input.id!==entry.id)return json({error:"Fila alterada.",code:"changed"});
    if(input.action==="done"){
      const recent=await db.get<any[]>("recent")||[];
      const {unique,title,meeting,part}=entry;
@@ -179,15 +179,33 @@ export class BotInbox extends DurableObject<Env>{
    }
    if(input.action!=="audio")return json({error:"Ação inválida."});
    const {token}=parseToken(this.env.TELEGRAM_BOT_TOKEN);
+   const failure=(code:string)=>json({error:"Arquivo indisponível.",code});
+   if(!fileId||!token)return failure("file");
+   let stage="retry";
    try{
-    const r=await fetch("https://api.telegram.org/bot"+token+"/getFile",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify({file_id:fileId}),signal:AbortSignal.timeout(6000)});
-    const meta=await r.json() as any;
-    const path=meta.result?.file_path;
-    if(!r.ok||!meta.ok||meta.result?.file_unique_id!==entry.unique||meta.result.file_size!==entry.size||!path||!/^(music|documents|audio)\/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(path))throw Error();
-    const audio=await fetch("https://api.telegram.org/file/bot"+token+"/"+path,{redirect:"manual",signal:AbortSignal.timeout(45000)});
-    if(!audio.ok||!audio.body)throw Error();
-    return new Response(audio.body,{headers:{"Content-Type":"application/octet-stream","Cache-Control":"no-store"}});
-   }catch{return json({error:"Arquivo indisponível."});}
+    for(let attempt=0;attempt<2;attempt++){
+     stage="retry";
+     const r=await fetch("https://api.telegram.org/bot"+token+"/getFile",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify({file_id:fileId}),signal:AbortSignal.timeout(10000)});
+     if(r.status===429)return failure("retry");
+     if(r.status>=500&&attempt===0)continue;
+     if(!r.ok)return failure(r.status>=500?"retry":"file");
+     const meta=await r.json() as any;
+     if(!meta.ok)return failure("file");
+     const path=meta.result?.file_path;
+     if(meta.result?.file_unique_id!==entry.unique||
+        (meta.result.file_size!=null&&meta.result.file_size!==entry.size)||
+        !Number.isSafeInteger(entry.size)||entry.size<1||entry.size>20*1024*1024||
+        typeof path!=="string"||path.length>512||
+        !/^(?:music|documents|audio)\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*$/.test(path))return failure("metadata");
+     stage="stream";
+     const audio=await fetch("https://api.telegram.org/file/bot"+token+"/"+path,{redirect:"manual",signal:AbortSignal.timeout(30000)});
+     if(audio.status===429)return failure("retry");
+     if((audio.status===404||audio.status>=500)&&attempt===0)continue;
+     if(!audio.ok||!audio.body)return failure("stream");
+     return new Response(audio.body,{headers:{"Content-Type":"application/octet-stream","Cache-Control":"no-store"}});
+    }
+    return failure("retry");
+   }catch{return failure(stage);}
   }
   if(input.enable===true){
    const {token,error}=parseToken(this.env.TELEGRAM_BOT_TOKEN);
